@@ -1,0 +1,6 @@
+{
+  "name": "Jarvis",
+  "description": "Minimal monochrome voice assistant with 3D Fibonacci orb, Gemini Live audio, empathetic Hindi/English/Hinglish conversation, and safe Android phone control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
