@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.jarvis.assistant.data.JarvisVoice
 import com.jarvis.assistant.live.JarvisController
+import com.jarvis.assistant.service.AccessibilityStatus
 import com.jarvis.assistant.service.JarvisAccessibilityService
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 
@@ -71,7 +72,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var destination by remember { mutableStateOf(SettingsDestination.MAIN) }
-    var accessibilityEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled(context)) }
+    val serviceConnected by JarvisAccessibilityService.isConnected.collectAsStateWithLifecycle()
+    var accessibilityStatus by remember { mutableStateOf(JarvisAccessibilityService.getStatus(context)) }
     val activeSpeaker by controller.speakerManager.activeSpeaker.collectAsStateWithLifecycle()
     val memoryCount by controller.memoryStore.entries.collectAsStateWithLifecycle()
     val guestMode by controller.memoryStore.guestMode.collectAsStateWithLifecycle()
@@ -79,10 +81,11 @@ fun SettingsScreen(
     val profileCount by controller.speakerManager.profiles.collectAsStateWithLifecycle()
     val draftCount by controller.socialIntegration.drafts.collectAsStateWithLifecycle()
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, serviceConnected) {
+        accessibilityStatus = JarvisAccessibilityService.getStatus(context)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                accessibilityEnabled = JarvisAccessibilityService.isEnabled(context)
+                accessibilityStatus = JarvisAccessibilityService.getStatus(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -103,7 +106,7 @@ fun SettingsScreen(
                     wakeWordEnabled = wakeWordEnabled,
                     wakeModelBundled = wakeModelBundled,
                     isDarkTheme = isDarkTheme,
-                    accessibilityEnabled = accessibilityEnabled,
+                    accessibilityStatus = accessibilityStatus,
                     memorySummary = if (guestMode) "guest" else "${memoryCount.size}",
                     voiceIdSummary = activeSpeaker ?: "${profileCount.size} enrolled",
                     taskSummary = "${taskCount.size}",
@@ -132,7 +135,7 @@ fun SettingsScreen(
                 onBack = { destination = SettingsDestination.MAIN }
             )
             SettingsDestination.ACCESSIBILITY -> AccessibilityExplainerScreen(
-                isEnabled = accessibilityEnabled,
+                status = accessibilityStatus,
                 onBack = { destination = SettingsDestination.MAIN }
             )
             SettingsDestination.MEMORY -> MemoryScreen(
@@ -166,7 +169,7 @@ private fun SettingsMainList(
     wakeWordEnabled: Boolean,
     wakeModelBundled: Boolean,
     isDarkTheme: Boolean,
-    accessibilityEnabled: Boolean,
+    accessibilityStatus: AccessibilityStatus,
     memorySummary: String,
     voiceIdSummary: String,
     taskSummary: String,
@@ -215,7 +218,11 @@ private fun SettingsMainList(
         )
         SettingsRow(
             stringResource(R.string.settings_phone_control),
-            if (accessibilityEnabled) stringResource(R.string.value_on) else stringResource(R.string.value_off),
+            when (accessibilityStatus) {
+                AccessibilityStatus.CONNECTED -> stringResource(R.string.value_on)
+                AccessibilityStatus.ENABLED_NOT_BOUND -> "stopped by os"
+                AccessibilityStatus.OFF -> stringResource(R.string.value_off)
+            },
             "settings_row_phone_control"
         ) {
             onNavigate(SettingsDestination.ACCESSIBILITY)

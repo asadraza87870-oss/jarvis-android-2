@@ -26,6 +26,7 @@
     <string name="action_play">play</string>
     <string name="action_stop">stop</string>
     <string name="action_app_info">app info</string>
+    <string name="action_battery">battery</string>
     <string name="action_open_accessibility">open accessibility</string>
 
     <string name="settings_api_key">api key</string>
@@ -49,6 +50,7 @@
     <string name="accessibility_title">phone control</string>
     <string name="accessibility_body">jarvis uses android accessibility to read on-screen controls and complete actions you request. banking, payment, wallet, authenticator, and password apps are always blocked.</string>
     <string name="accessibility_steps">on android 13+ sideloaded apks:\n1. tap app info\n2. tap the three dots top-right\n3. tap allow restricted settings\n4. return and tap open accessibility\n5. enable jarvis</string>
+    <string name="accessibility_vivo_steps">if it turns off on vivo / funtouch os 13:\n1. tap battery and allow unrestricted / high background power\n2. enable autostart in app info or i-manager\n3. lock jarvis in recent apps (swipe down or lock icon)\n4. if status says disconnected by os, toggle jarvis off then on in accessibility</string>
     <string name="wake_word_model_missing">offline wake model not bundled yet. tap the orb to talk.</string>
 
     <string name="cd_orb">Jarvis voice orb. Tap to start or stop live conversation.</string>
