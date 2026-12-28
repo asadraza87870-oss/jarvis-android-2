@@ -12,21 +12,29 @@ import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.view.KeyEvent
 import com.jarvis.assistant.data.JarvisVoice
+import com.jarvis.assistant.data.MemoryStore
+import com.jarvis.assistant.data.MemoryWriteResult
 import com.jarvis.assistant.live.LiveToolCall
 import com.jarvis.assistant.service.JarvisAccessibilityService
+import com.jarvis.assistant.wake.SpeakerProfileManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
- * Executes all 16 core Jarvis tools with real Android APIs/intents,
- * 25-step budget, 3-repeat stuck detection, 5-second timeout, and Stop cancellation.
+ * Executes all Master PDF + Upgrade Addendum tools with real Android APIs/intents,
+ * 25-step budget, 3-repeat stuck detection, timeout protection, and safety enforcement.
  */
 class ToolDispatcher(
     private val context: Context,
+    private val memoryStore: MemoryStore,
+    private val speakerManager: SpeakerProfileManager,
+    private val taskPlanManager: TaskPlanManager,
+    private val socialIntegration: SocialIntegration,
     private val onVoiceChangeRequested: (JarvisVoice) -> Unit,
     private val onTaskDone: (String) -> Unit
 ) {
@@ -48,24 +56,18 @@ class ToolDispatcher(
 
     suspend fun dispatch(call: LiveToolCall): JSONObject {
         if (cancelled.get()) {
-            return err("cancelled", "task stopped by user").also {
-                ToolAuditLog.record(call.name, false)
-            }
+            return err("cancelled", "task stopped by user").also { ToolAuditLog.record(call.name, false) }
         }
         val step = stepCount.incrementAndGet()
         if (step > MAX_STEPS) {
-            return err("step_limit", "reached $MAX_STEPS step limit").also {
-                ToolAuditLog.record(call.name, false)
-            }
+            return err("step_limit", "reached $MAX_STEPS step limit").also { ToolAuditLog.record(call.name, false) }
         }
         val actionKey = "${call.name}:${call.args}"
         if (call.name in SCREEN_TOOLS) {
             if (actionKey == lastActionKey) {
                 repeatCount++
                 if (repeatCount >= 3) {
-                    return err("stuck", "same action repeated 3 times").also {
-                        ToolAuditLog.record(call.name, false)
-                    }
+                    return err("stuck", "same action repeated 3 times").also { ToolAuditLog.record(call.name, false) }
                 }
             } else {
                 lastActionKey = actionKey
@@ -73,7 +75,8 @@ class ToolDispatcher(
             }
         }
 
-        val result = withTimeoutOrNull(TOOL_TIMEOUT_MS) {
+        val timeoutMs = if (call.name in NETWORK_TOOLS) NETWORK_TIMEOUT_MS else TOOL_TIMEOUT_MS
+        val result = withTimeoutOrNull(timeoutMs) {
             runCatching { executeTool(call.name, call.args) }
                 .getOrElse { err("tool_error", it.message ?: "failed") }
         } ?: err("timeout", "tool timed out")
@@ -92,8 +95,8 @@ class ToolDispatcher(
             "wait" -> {
                 val ms = args.optLong("ms", 500L).coerceIn(100L, 3000L)
                 delay(ms)
-                val snap = JarvisAccessibilityService.instance?.inspectScreen()
-                snap?.toToolJson(ok = true) ?: JSONObject().put("ok", true).put("waited_ms", ms)
+                JarvisAccessibilityService.instance?.inspectScreen()?.toToolJson(ok = true)
+                    ?: JSONObject().put("ok", true).put("waited_ms", ms)
             }
             "open_app" -> handleOpenApp(args)
             "open_url" -> handleOpenUrl(args)
@@ -110,8 +113,170 @@ class ToolDispatcher(
                 resetTaskCounters()
                 JSONObject().put("ok", true).put("summary", summary)
             }
+            // Addendum Stage 2-7 tools
+            "remember_fact" -> handleRememberFact(args)
+            "recall_memories" -> handleRecallMemories(args)
+            "update_memory" -> handleUpdateMemory(args)
+            "delete_memory" -> {
+                val ok = memoryStore.delete(args.optString("id"))
+                JSONObject().put("ok", ok).put("error", if (ok) JSONObject.NULL else "not_found")
+            }
+            "get_active_speaker" -> JSONObject()
+                .put("ok", true)
+                .put("active_speaker", speakerManager.activeSpeaker.value ?: MemoryStore.OWNER_SPEAKER)
+                .put("confident", speakerManager.activeSpeaker.value != null)
+                .put("guest_mode", memoryStore.guestMode.value)
+            "set_guest_mode" -> {
+                val enabled = args.optBoolean("enabled", true)
+                memoryStore.setGuestMode(enabled)
+                JSONObject().put("ok", true).put("guest_mode", enabled)
+            }
+            "create_task_plan" -> handleCreateTaskPlan(args)
+            "update_task_step" -> handleUpdateTaskStep(args)
+            "get_task_status" -> handleGetTaskStatus()
+            "get_device_status" -> DeviceDiagnostics.readStatus(context).toJson()
+            "analyze_storage" -> DeviceDiagnostics.analyzeStorage(context).toJson()
+            "web_research" -> WebResearchTool.searchKnowledge(args.optString("query"))
+            "compare_products" -> WebResearchTool.prepareProductComparison(
+                args.optString("query"),
+                args.optString("need")
+            )
+            "youtube_search" -> socialIntegration.openYouTubeSearch(args.optString("query"))
+            "prepare_social_draft" -> handlePrepareSocialDraft(args)
             else -> err("unknown_tool", "unsupported tool $name")
         }
+    }
+
+    private fun handleRememberFact(args: JSONObject): JSONObject {
+        val speaker = activeMemoryOwner()
+        return when (val res = memoryStore.remember(
+            topic = args.optString("topic"),
+            content = args.optString("content"),
+            speaker = speaker,
+            isPrivate = args.optBoolean("is_private", false)
+        )) {
+            is MemoryWriteResult.Saved -> JSONObject()
+                .put("ok", true)
+                .put("id", res.entry.id)
+                .put("speaker", res.entry.speaker)
+                .put("topic", res.entry.topic)
+            is MemoryWriteResult.Rejected -> err("rejected", res.reason)
+        }
+    }
+
+    private fun handleRecallMemories(args: JSONObject): JSONObject {
+        val speaker = activeMemoryOwner()
+        val allowPrivate = !memoryStore.guestMode.value && memoryStore.privateUnlocked.value
+        val items = memoryStore.recall(args.optString("query"), speaker, allowPrivate)
+        val arr = JSONArray()
+        for (e in items.take(20)) {
+            arr.put(
+                JSONObject()
+                    .put("id", e.id)
+                    .put("topic", e.topic)
+                    .put("content", e.content)
+                    .put("is_private", e.isPrivate)
+                    .put("updated_at_ms", e.updatedAtMs)
+            )
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("speaker", speaker)
+            .put("guest_mode", memoryStore.guestMode.value)
+            .put("private_unlocked", allowPrivate)
+            .put("memories", arr)
+    }
+
+    private fun handleUpdateMemory(args: JSONObject): JSONObject {
+        return when (val res = memoryStore.update(args.optString("id"), args.optString("content"))) {
+            is MemoryWriteResult.Saved -> JSONObject().put("ok", true).put("id", res.entry.id)
+            is MemoryWriteResult.Rejected -> err("rejected", res.reason)
+        }
+    }
+
+    private fun handleCreateTaskPlan(args: JSONObject): JSONObject {
+        val steps = args.optString("steps_csv").split(";").map { it.trim() }.filter { it.isNotEmpty() }
+        if (steps.isEmpty()) return err("missing_steps", "provide semicolon-separated steps")
+        val perms = args.optString("permissions_needed").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val opts = args.optString("options_csv").split(";").map { it.trim() }.filter { it.isNotEmpty() }
+        val plan = taskPlanManager.createPlan(
+            title = args.optString("title"),
+            stepDescriptions = steps,
+            permissionsNeeded = perms,
+            optionsOffered = opts,
+            recommendedOption = args.optString("recommended_option")
+        )
+        return JSONObject()
+            .put("ok", true)
+            .put("task_id", plan.id)
+            .put("state", plan.state.label)
+            .put("step_count", plan.steps.size)
+    }
+
+    private fun handleUpdateTaskStep(args: JSONObject): JSONObject {
+        val stateArg = args.optString("state").trim().uppercase().replace(' ', '_')
+        val requestedState = TaskState.entries.firstOrNull { it.name == stateArg }
+        val res = taskPlanManager.updateStep(
+            taskId = args.optString("task_id"),
+            stepIndex = args.optInt("step_index", -1),
+            markDone = args.optBoolean("done", false),
+            evidence = args.optString("evidence"),
+            newState = requestedState
+        )
+        return res.fold(
+            onSuccess = { plan ->
+                JSONObject()
+                    .put("ok", true)
+                    .put("task_id", plan.id)
+                    .put("state", plan.state.label)
+                    .put("next_step", plan.nextPendingStep()?.description ?: "none")
+            },
+            onFailure = { err("update_failed", it.message ?: "could not update step") }
+        )
+    }
+
+    private fun handleGetTaskStatus(): JSONObject {
+        val arr = JSONArray()
+        for (t in taskPlanManager.tasks.value.take(10)) {
+            arr.put(
+                JSONObject()
+                    .put("id", t.id)
+                    .put("title", t.title)
+                    .put("state", t.state.label)
+                    .put("done_steps", t.steps.count { it.done })
+                    .put("total_steps", t.steps.size)
+                    .put("next_step", t.nextPendingStep()?.description ?: "")
+            )
+        }
+        return JSONObject().put("ok", true).put("tasks", arr)
+    }
+
+    private fun handlePrepareSocialDraft(args: JSONObject): JSONObject {
+        val shareNow = args.optBoolean("share_now", false)
+        val confirmed = args.optBoolean("user_confirmed", false)
+        val draft = socialIntegration.saveDraft(
+            platform = args.optString("platform", "youtube"),
+            title = args.optString("title"),
+            description = args.optString("description"),
+            tags = args.optString("tags")
+        )
+        if (shareNow) {
+            if (!confirmed) {
+                return JSONObject()
+                    .put("ok", false)
+                    .put("error", "needs_confirmation")
+                    .put("draft_id", draft.id)
+                    .put("hint", "Draft saved. Ask owner for confirmation before sharing.")
+            }
+            val shared = socialIntegration.shareDraft(draft)
+            return JSONObject().put("ok", shared).put("draft_id", draft.id).put("shared", shared)
+        }
+        return JSONObject().put("ok", true).put("draft_id", draft.id).put("saved", true)
+    }
+
+    private fun activeMemoryOwner(): String {
+        if (memoryStore.guestMode.value) return MemoryStore.GUEST_SPEAKER
+        return speakerManager.activeSpeaker.value ?: MemoryStore.OWNER_SPEAKER
     }
 
     private suspend fun handleInspectScreen(): JSONObject {
@@ -169,7 +334,6 @@ class ToolDispatcher(
         val query = args.optString("app_name").trim()
         if (query.isEmpty()) return err("missing_app", "app name empty")
         if (BlockedApps.isBlockedApp(query, query)) return err("blocked_app", "sensitive app blocked")
-
         val pm = context.packageManager
         val direct = pm.getLaunchIntentForPackage(query)
         if (direct != null) {
@@ -177,14 +341,11 @@ class ToolDispatcher(
             context.startActivity(direct)
             return JSONObject().put("ok", true).put("package", query)
         }
-
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val matches = pm.queryIntentActivities(launcherIntent, 0)
-        val hit = matches.firstOrNull {
+        val hit = pm.queryIntentActivities(launcherIntent, 0).firstOrNull {
             val label = it.loadLabel(pm).toString()
             label.equals(query, ignoreCase = true) || label.contains(query, ignoreCase = true)
         } ?: return err("not_found", "app not found: $query")
-
         val pkg = hit.activityInfo.packageName
         if (BlockedApps.isBlockedApp(pkg, query)) return err("blocked_app", "sensitive app blocked")
         val launch = pm.getLaunchIntentForPackage(pkg) ?: return err("cannot_launch", "cannot open $query")
@@ -223,9 +384,6 @@ class ToolDispatcher(
         return JSONObject().put("ok", true).put("action", args.optString("action"))
     }
 
-    /**
-     * Adjusts real Android media stream volume and reads it back to verify the actual result.
-     */
     private fun handleSetVolume(args: JSONObject): JSONObject {
         val am = context.getSystemService(AudioManager::class.java)
             ?: return err("audio_unavailable", "audio manager unavailable")
@@ -308,19 +466,16 @@ class ToolDispatcher(
         val confirmed = args.optBoolean("user_confirmed", false)
         if (query.isEmpty()) return err("missing_contact", "contact name required")
         if (!confirmed) return err("needs_confirmation", "confirm call before placing it")
-
         val granted = PermissionProxyActivity.requestPermissions(
             context,
             arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
         )
         if (!granted) return err("permission_denied", "contacts or call permission denied")
-
         val number = if (query.any { it.isDigit() } && query.count { it.isDigit() } >= 7) {
             query
         } else {
             resolveContactNumber(query) ?: return err("not_found", "contact not found: $query")
         }
-
         val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$number")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -348,8 +503,7 @@ class ToolDispatcher(
     }
 
     private fun handleSetVoice(args: JSONObject): JSONObject {
-        val requested = args.optString("name")
-        val voice = JarvisVoice.fromName(requested)
+        val voice = JarvisVoice.fromName(args.optString("name"))
             ?: return err("invalid_voice", "choose Aoede, Charon, Kore, Fenrir, Puck, Leda, Orus, or Zephyr")
         onVoiceChangeRequested(voice)
         return JSONObject().put("ok", true).put("voice", voice.apiName)
@@ -363,6 +517,8 @@ class ToolDispatcher(
     companion object {
         private const val MAX_STEPS = 25
         private const val TOOL_TIMEOUT_MS = 5_000L
+        private const val NETWORK_TIMEOUT_MS = 12_000L
         private val SCREEN_TOOLS = setOf("tap", "type_text", "scroll", "press_key")
+        private val NETWORK_TOOLS = setOf("web_research", "compare_products")
     }
 }

@@ -35,6 +35,10 @@ class JarvisController private constructor(private val appContext: Context) {
     val apiKeyStore = ApiKeyStore(appContext)
     val wakeWordEngine = WakeWordEngine(appContext)
     val voicePreviewPlayer = VoicePreviewPlayer(appContext, scope)
+    val memoryStore = com.jarvis.assistant.data.MemoryStore(appContext)
+    val speakerManager = com.jarvis.assistant.wake.SpeakerProfileManager(appContext)
+    val taskPlanManager = com.jarvis.assistant.tools.TaskPlanManager(appContext)
+    val socialIntegration = com.jarvis.assistant.tools.SocialIntegration(appContext)
 
     private val audioRouter = AudioSessionRouter(appContext)
     private val liveClient = GeminiLiveClient()
@@ -65,6 +69,10 @@ class JarvisController private constructor(private val appContext: Context) {
 
     private val toolDispatcher = ToolDispatcher(
         context = appContext,
+        memoryStore = memoryStore,
+        speakerManager = speakerManager,
+        taskPlanManager = taskPlanManager,
+        socialIntegration = socialIntegration,
         onVoiceChangeRequested = { newVoice ->
             preferences.setVoice(newVoice)
             pendingVoiceSwitch = newVoice
@@ -190,7 +198,7 @@ class JarvisController private constructor(private val appContext: Context) {
         micRecorder = recorder
 
         val voice = preferences.selectedVoice.value
-        val prompt = PromptBuilder.build()
+        val prompt = buildSessionPrompt()
 
         liveClient.connect(
             apiKey = key,
@@ -198,6 +206,29 @@ class JarvisController private constructor(private val appContext: Context) {
             systemInstruction = prompt,
             includeTools = true,
             onEvent = ::handleLiveEvent
+        )
+    }
+
+    private fun buildSessionPrompt(): String {
+        val guest = memoryStore.guestMode.value
+        val speaker = if (guest) com.jarvis.assistant.data.MemoryStore.GUEST_SPEAKER
+        else speakerManager.activeSpeaker.value ?: com.jarvis.assistant.data.MemoryStore.OWNER_SPEAKER
+        val visibleMemories = memoryStore.recall(
+            query = "",
+            activeSpeaker = speaker,
+            allowPrivate = !guest && memoryStore.privateUnlocked.value
+        ).take(8).joinToString("\n") { "  • ${it.topic}: ${it.content}" }
+
+        val activeTasks = taskPlanManager.tasks.value
+            .filter { it.state != com.jarvis.assistant.tools.TaskState.COMPLETED && it.state != com.jarvis.assistant.tools.TaskState.CANCELLED }
+            .take(5)
+            .joinToString("\n") { "  • [${it.id}] ${it.title} (${it.state.label}) next: ${it.nextPendingStep()?.description ?: "done"}" }
+
+        return PromptBuilder.build(
+            activeSpeaker = speakerManager.activeSpeaker.value,
+            guestMode = guest,
+            memorySummary = visibleMemories,
+            activeTaskSummary = activeTasks
         )
     }
 
@@ -325,7 +356,7 @@ class JarvisController private constructor(private val appContext: Context) {
         liveClient.connect(
             apiKey = key,
             voiceName = voice.apiName,
-            systemInstruction = PromptBuilder.build(),
+            systemInstruction = buildSessionPrompt(),
             includeTools = true,
             onEvent = ::handleLiveEvent
         )
@@ -345,7 +376,7 @@ class JarvisController private constructor(private val appContext: Context) {
             liveClient.connect(
                 apiKey = key,
                 voiceName = preferences.selectedVoice.value.apiName,
-                systemInstruction = PromptBuilder.build(),
+                systemInstruction = buildSessionPrompt(),
                 includeTools = true,
                 onEvent = ::handleLiveEvent
             )

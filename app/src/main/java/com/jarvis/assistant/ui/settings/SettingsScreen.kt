@@ -2,10 +2,10 @@ package com.jarvis.assistant.ui.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,28 +42,25 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.jarvis.assistant.data.JarvisVoice
-import com.jarvis.assistant.live.VoicePreviewPlayer
+import com.jarvis.assistant.live.JarvisController
 import com.jarvis.assistant.service.JarvisAccessibilityService
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 
 private enum class SettingsDestination {
-    MAIN, API_KEY, VOICE, ACCESSIBILITY
+    MAIN, API_KEY, VOICE, ACCESSIBILITY, MEMORY, VOICE_ID, TASKS, DEVICE_STORAGE, SOCIAL
 }
 
-/**
- * Full-screen monochrome settings with EXACTLY 5 rows separated by 1px hairline dividers.
- */
 @Composable
 fun SettingsScreen(
+    controller: JarvisController,
     maskedApiKey: String,
-    rawApiKeyProvider: () -> String,
     selectedVoice: JarvisVoice,
     wakeWordEnabled: Boolean,
     wakeModelBundled: Boolean,
     isDarkTheme: Boolean,
-    previewPlayer: VoicePreviewPlayer,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
     onSelectVoice: (JarvisVoice) -> Unit,
@@ -73,6 +72,12 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var destination by remember { mutableStateOf(SettingsDestination.MAIN) }
     var accessibilityEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled(context)) }
+    val activeSpeaker by controller.speakerManager.activeSpeaker.collectAsStateWithLifecycle()
+    val memoryCount by controller.memoryStore.entries.collectAsStateWithLifecycle()
+    val guestMode by controller.memoryStore.guestMode.collectAsStateWithLifecycle()
+    val taskCount by controller.taskPlanManager.tasks.collectAsStateWithLifecycle()
+    val profileCount by controller.speakerManager.profiles.collectAsStateWithLifecycle()
+    val draftCount by controller.socialIntegration.drafts.collectAsStateWithLifecycle()
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -86,9 +91,7 @@ fun SettingsScreen(
 
     AnimatedContent(
         targetState = destination,
-        transitionSpec = {
-            fadeIn(tween(220)) togetherWith fadeOut(tween(180))
-        },
+        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
         label = "settings_nav"
     ) { dest ->
         when (dest) {
@@ -101,41 +104,57 @@ fun SettingsScreen(
                     wakeModelBundled = wakeModelBundled,
                     isDarkTheme = isDarkTheme,
                     accessibilityEnabled = accessibilityEnabled,
-                    onApiKeyClick = { destination = SettingsDestination.API_KEY },
-                    onVoiceClick = { destination = SettingsDestination.VOICE },
+                    memorySummary = if (guestMode) "guest" else "${memoryCount.size}",
+                    voiceIdSummary = activeSpeaker ?: "${profileCount.size} enrolled",
+                    taskSummary = "${taskCount.size}",
+                    draftSummary = "${draftCount.size} drafts",
+                    onNavigate = { destination = it },
                     onWakeToggle = { onToggleWakeWord(!wakeWordEnabled) },
                     onThemeToggle = { onToggleTheme(!isDarkTheme) },
-                    onPhoneControlClick = { destination = SettingsDestination.ACCESSIBILITY },
                     onBack = onClose
                 )
             }
-            SettingsDestination.API_KEY -> {
-                ApiKeyEntryScreen(
-                    initialKey = remember { rawApiKeyProvider() },
-                    currentVoice = selectedVoice,
-                    onSave = {
-                        onSaveApiKey(it)
-                        destination = SettingsDestination.MAIN
-                    },
-                    onClear = onClearApiKey,
-                    onCancel = { destination = SettingsDestination.MAIN }
-                )
-            }
-            SettingsDestination.VOICE -> {
-                VoicePickerScreen(
-                    selectedVoice = selectedVoice,
-                    apiKey = remember { rawApiKeyProvider() },
-                    previewPlayer = previewPlayer,
-                    onSelectVoice = onSelectVoice,
-                    onBack = { destination = SettingsDestination.MAIN }
-                )
-            }
-            SettingsDestination.ACCESSIBILITY -> {
-                AccessibilityExplainerScreen(
-                    isEnabled = accessibilityEnabled,
-                    onBack = { destination = SettingsDestination.MAIN }
-                )
-            }
+            SettingsDestination.API_KEY -> ApiKeyEntryScreen(
+                initialKey = remember { controller.apiKeyStore.get().orEmpty() },
+                currentVoice = selectedVoice,
+                onSave = {
+                    onSaveApiKey(it)
+                    destination = SettingsDestination.MAIN
+                },
+                onClear = onClearApiKey,
+                onCancel = { destination = SettingsDestination.MAIN }
+            )
+            SettingsDestination.VOICE -> VoicePickerScreen(
+                selectedVoice = selectedVoice,
+                apiKey = remember { controller.apiKeyStore.get().orEmpty() },
+                previewPlayer = controller.voicePreviewPlayer,
+                onSelectVoice = onSelectVoice,
+                onBack = { destination = SettingsDestination.MAIN }
+            )
+            SettingsDestination.ACCESSIBILITY -> AccessibilityExplainerScreen(
+                isEnabled = accessibilityEnabled,
+                onBack = { destination = SettingsDestination.MAIN }
+            )
+            SettingsDestination.MEMORY -> MemoryScreen(
+                memoryStore = controller.memoryStore,
+                activeSpeaker = activeSpeaker,
+                onBack = { destination = SettingsDestination.MAIN }
+            )
+            SettingsDestination.VOICE_ID -> VoiceIdScreen(
+                controller = controller,
+                onBack = { destination = SettingsDestination.MAIN }
+            )
+            SettingsDestination.TASKS -> TasksScreen(
+                taskPlanManager = controller.taskPlanManager,
+                onBack = { destination = SettingsDestination.MAIN }
+            )
+            SettingsDestination.DEVICE_STORAGE -> DeviceStorageScreen(
+                onBack = { destination = SettingsDestination.MAIN }
+            )
+            SettingsDestination.SOCIAL -> SocialLinksScreen(
+                socialIntegration = controller.socialIntegration,
+                onBack = { destination = SettingsDestination.MAIN }
+            )
         }
     }
 }
@@ -148,11 +167,13 @@ private fun SettingsMainList(
     wakeModelBundled: Boolean,
     isDarkTheme: Boolean,
     accessibilityEnabled: Boolean,
-    onApiKeyClick: () -> Unit,
-    onVoiceClick: () -> Unit,
+    memorySummary: String,
+    voiceIdSummary: String,
+    taskSummary: String,
+    draftSummary: String,
+    onNavigate: (SettingsDestination) -> Unit,
     onWakeToggle: () -> Unit,
     onThemeToggle: () -> Unit,
-    onPhoneControlClick: () -> Unit,
     onBack: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
@@ -161,52 +182,71 @@ private fun SettingsMainList(
             .fillMaxSize()
             .background(palette.background)
             .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp)
             .widthIn(max = 600.dp)
     ) {
         SettingsTopBar(title = stringResource(R.string.action_settings), onBack = onBack)
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         HorizontalDivider(thickness = 1.dp, color = palette.hairline)
 
-        // Row 1 — api key
+        // Core Master PDF 5 rows
+        SettingsRow(stringResource(R.string.settings_api_key), maskedApiKey, "settings_row_api_key") {
+            onNavigate(SettingsDestination.API_KEY)
+        }
+        SettingsRow(stringResource(R.string.settings_voice), selectedVoice.displayName, "settings_row_voice") {
+            onNavigate(SettingsDestination.VOICE)
+        }
         SettingsRow(
-            label = stringResource(R.string.settings_api_key),
-            value = maskedApiKey,
-            testTag = "settings_row_api_key",
-            onClick = onApiKeyClick
-        )
-        // Row 2 — voice
-        SettingsRow(
-            label = stringResource(R.string.settings_voice),
-            value = selectedVoice.displayName,
-            testTag = "settings_row_voice",
-            onClick = onVoiceClick
-        )
-        // Row 3 — wake word
-        SettingsRow(
-            label = stringResource(R.string.settings_wake_word),
-            value = when {
+            stringResource(R.string.settings_wake_word),
+            when {
                 !wakeWordEnabled -> stringResource(R.string.value_off)
                 !wakeModelBundled -> "on (no model)"
                 else -> stringResource(R.string.value_on)
             },
-            testTag = "settings_row_wake_word",
-            onClick = onWakeToggle
+            "settings_row_wake_word",
+            onWakeToggle
         )
-        // Row 4 — theme
         SettingsRow(
-            label = stringResource(R.string.settings_theme),
-            value = if (isDarkTheme) stringResource(R.string.value_black) else stringResource(R.string.value_white),
-            testTag = "settings_row_theme",
-            onClick = onThemeToggle
+            stringResource(R.string.settings_theme),
+            if (isDarkTheme) stringResource(R.string.value_black) else stringResource(R.string.value_white),
+            "settings_row_theme",
+            onThemeToggle
         )
-        // Row 5 — phone control
         SettingsRow(
-            label = stringResource(R.string.settings_phone_control),
-            value = if (accessibilityEnabled) stringResource(R.string.value_on) else stringResource(R.string.value_off),
-            testTag = "settings_row_phone_control",
-            onClick = onPhoneControlClick
+            stringResource(R.string.settings_phone_control),
+            if (accessibilityEnabled) stringResource(R.string.value_on) else stringResource(R.string.value_off),
+            "settings_row_phone_control"
+        ) {
+            onNavigate(SettingsDestination.ACCESSIBILITY)
+        }
+
+        // Combined Addendum Stage 2-7 rows
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            text = "features",
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.secondary,
+            modifier = Modifier.padding(bottom = 8.dp)
         )
+        HorizontalDivider(thickness = 1.dp, color = palette.hairline)
+
+        SettingsRow("memory", memorySummary, "settings_row_memory") {
+            onNavigate(SettingsDestination.MEMORY)
+        }
+        SettingsRow("voice id", voiceIdSummary, "settings_row_voice_id") {
+            onNavigate(SettingsDestination.VOICE_ID)
+        }
+        SettingsRow("tasks", taskSummary, "settings_row_tasks") {
+            onNavigate(SettingsDestination.TASKS)
+        }
+        SettingsRow("device & storage", "live", "settings_row_device_storage") {
+            onNavigate(SettingsDestination.DEVICE_STORAGE)
+        }
+        SettingsRow("youtube & instagram", draftSummary, "settings_row_social") {
+            onNavigate(SettingsDestination.SOCIAL)
+        }
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
@@ -224,20 +264,12 @@ private fun SettingsRow(
             .minimumInteractiveComponentSize()
             .testTag(testTag)
             .clickable(onClick = onClick)
-            .padding(vertical = 22.dp),
+            .padding(vertical = 20.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = palette.foreground
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium,
-            color = palette.secondary
-        )
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = palette.foreground)
+        Text(value, style = MaterialTheme.typography.labelMedium, color = palette.secondary)
     }
     HorizontalDivider(thickness = 1.dp, color = palette.hairline)
 }
@@ -256,11 +288,7 @@ internal fun SettingsTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = palette.foreground
-        )
+        Text(title, style = MaterialTheme.typography.titleMedium, color = palette.foreground)
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()

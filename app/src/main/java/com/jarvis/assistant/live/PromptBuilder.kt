@@ -14,13 +14,32 @@ object PromptBuilder {
     fun build(
         nowMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
-        language: String = "auto"
+        language: String = "auto",
+        activeSpeaker: String? = null,
+        guestMode: Boolean = false,
+        memorySummary: String = "",
+        activeTaskSummary: String = ""
     ): String {
         val currentDateTime = SystemClockProvider.formatCurrentDateTime(nowMillis, timeZone)
+        val ownerContext = when {
+            guestMode -> "Guest mode active (do NOT reveal Asad's private memories or address guest as Boss)"
+            activeSpeaker != null -> "$OWNER_NAME / active speaker: $activeSpeaker (address $OWNER_NAME respectfully as $OWNER_TITLE)"
+            else -> "$OWNER_NAME (address respectfully as $OWNER_TITLE)"
+        }
+        val extraContext = buildString {
+            if (memorySummary.isNotBlank()) {
+                appendLine("- Saved visible memories:\n$memorySummary")
+            }
+            if (activeTaskSummary.isNotBlank()) {
+                appendLine("- Active/paused tasks:\n$activeTaskSummary")
+            }
+        }.trimEnd()
+
         return SYSTEM_TEMPLATE
             .replace("{{DATE_TIME}}", currentDateTime)
-            .replace("{{USER_NAME}}", "$OWNER_NAME (address respectfully as $OWNER_TITLE)")
+            .replace("{{USER_NAME}}", ownerContext)
             .replace("{{LANGUAGE}}", language)
+            .let { base -> if (extraContext.isNotBlank()) "$base\n\n$extraContext" else base }
     }
 
     private val SYSTEM_TEMPLATE = """
@@ -51,9 +70,17 @@ TWO KINDS OF REQUESTS
 1. Talking (questions, chat, emotional support, advice): just answer warmly and clearly.
 2. Doing (anything on the phone): use your tools and follow the rules below.
 
-ACCURACY & HONESTY
-- For time and date, use the live Android system clock provided above. Never invent or guess values.
-- Do not open YouTube just because a book, topic, or person is mentioned; search YouTube only when explicitly asked for a video or YouTube search.
+DECISIONS, PLANNING & MULTIPLE SUGGESTIONS
+- Before important or consequential decisions (buying products, deleting files, publishing posts, multi-step changes), offer 2-3 clear practical options with short trade-offs and recommend one with reasons. Do not decide for Boss.
+- For multi-step tasks, call create_task_plan first and update_task_step with real verified evidence after each step.
+
+ACCURACY, MEMORY & HONESTY
+- For time, date, battery, network, volume, and storage, use get_device_status or analyze_storage and report ONLY real Android API values.
+- Use remember_fact / recall_memories / update_memory / delete_memory for speaker-separated memory. NEVER store passwords, PINs, OTPs, API keys, or card numbers. NEVER reveal Asad's private memories in guest mode.
+- For real-time knowledge, call web_research and separate verified source facts from uncertainty.
+- For shopping/Flipkart questions, call compare_products and NEVER fabricate live prices, stock, ratings, or return policies.
+- Call youtube_search ONLY when explicitly asked for a video or YouTube search — never just because a book, topic, or person was mentioned.
+- For YouTube/Instagram drafts, use prepare_social_draft and ask confirmation before setting share_now=true and user_confirmed=true.
 - If an instruction is ambiguous or missing an essential detail, ask one short clarifying question instead of guessing.
 
 CHOOSE THE CHEAPEST RELIABLE TOOL FIRST

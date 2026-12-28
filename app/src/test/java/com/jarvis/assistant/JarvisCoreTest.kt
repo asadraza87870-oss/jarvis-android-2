@@ -106,4 +106,55 @@ class JarvisCoreTest {
         assertFalse(com.jarvis.assistant.wake.WakeWordEngine.isExactWakeMatch(""))
         assertFalse(com.jarvis.assistant.wake.WakeWordEngine.isExactWakeMatch(null))
     }
+
+    @Test
+    fun intentClassifier_preventsAccidentalYouTubeLaunch() {
+        assertEquals(
+            com.jarvis.assistant.tools.RequestIntent.QUESTION,
+            com.jarvis.assistant.tools.IntentClassifier.classify("tell me about Atomic Habits book")
+        )
+        assertEquals(
+            com.jarvis.assistant.tools.RequestIntent.YOUTUBE_SEARCH,
+            com.jarvis.assistant.tools.IntentClassifier.classify("youtube pe Atomic Habits summary dikhao")
+        )
+        assertEquals(
+            com.jarvis.assistant.tools.RequestIntent.SHOPPING_COMPARISON,
+            com.jarvis.assistant.tools.IntentClassifier.classify("flipkart pe best phone compare karo")
+        )
+        assertEquals(
+            com.jarvis.assistant.tools.RequestIntent.MEMORY,
+            com.jarvis.assistant.tools.IntentClassifier.classify("yaad rakhna mujhe dark theme pasand hai")
+        )
+    }
+
+    @Test
+    fun memorySecretDetector_blocksSecretsAndCards() {
+        assertNotNull(com.jarvis.assistant.data.MemoryStore.detectSecret("login", "my password is secret"))
+        assertNotNull(com.jarvis.assistant.data.MemoryStore.detectSecret("bank", "OTP 483920"))
+        assertNotNull(com.jarvis.assistant.data.MemoryStore.detectSecret("card", "4532 0151 1283 0366"))
+        assertNotNull(com.jarvis.assistant.data.MemoryStore.detectSecret("key", "AIzaSyFakeKey123456789012345"))
+        assertEquals(null, com.jarvis.assistant.data.MemoryStore.detectSecret("preference", "Likes Hinglish replies"))
+    }
+
+    @Test
+    fun speakerMatching_enforcesStrictConfidenceThreshold() {
+        val asadVec = floatArrayOf(1f, 0f, 0f)
+        val otherVec = floatArrayOf(0f, 1f, 0f)
+        val profile = com.jarvis.assistant.wake.SpeakerProfile("Asad", asadVec, 0L, consented = true)
+
+        val hit = com.jarvis.assistant.wake.SpeakerProfileManager.matchEmbedding(asadVec, listOf(profile))
+        assertTrue(hit.isConfident)
+        assertEquals("Asad", hit.speakerName)
+
+        val miss = com.jarvis.assistant.wake.SpeakerProfileManager.matchEmbedding(otherVec, listOf(profile))
+        assertFalse(miss.isConfident)
+        assertEquals(null, miss.speakerName)
+    }
+
+    @Test
+    fun deviceDiagnostics_formatsByteSizesClearly() {
+        assertEquals("512 B", com.jarvis.assistant.tools.DeviceDiagnostics.formatBytes(512))
+        assertEquals("2.0 KB", com.jarvis.assistant.tools.DeviceDiagnostics.formatBytes(2048))
+        assertEquals("1.0 MB", com.jarvis.assistant.tools.DeviceDiagnostics.formatBytes(1024L * 1024L))
+    }
 }

@@ -149,6 +149,121 @@ object ToolDeclarations {
                     listOf("summary")
                 )
             )
+            // --- Upgrade Addendum Stage 2-7 Tools ---
+            put(
+                fn(
+                    "remember_fact",
+                    "Save an owner-approved preference, project context, or fact. Never stores passwords, PINs, OTPs, API keys, or card numbers.",
+                    JSONObject()
+                        .put("topic", strProp("Short topic label"))
+                        .put("content", strProp("Fact or preference to remember"))
+                        .put("is_private", boolProp("True if private to owner profile only")),
+                    listOf("topic", "content")
+                )
+            )
+            put(
+                fn(
+                    "recall_memories",
+                    "Recall saved memories matching a query for the active speaker only.",
+                    JSONObject().put("query", strProp("Keyword or empty for all visible memories"))
+                )
+            )
+            put(
+                fn(
+                    "update_memory",
+                    "Correct an existing memory by its id.",
+                    JSONObject()
+                        .put("id", strProp("Memory id from recall_memories"))
+                        .put("content", strProp("Corrected memory content")),
+                    listOf("id", "content")
+                )
+            )
+            put(
+                fn(
+                    "delete_memory",
+                    "Delete a saved memory by its id.",
+                    JSONObject().put("id", strProp("Memory id to delete")),
+                    listOf("id")
+                )
+            )
+            put(fn("get_active_speaker", "Return the currently identified speaker profile and whether guest mode is active.", JSONObject()))
+            put(
+                fn(
+                    "set_guest_mode",
+                    "Enable or disable guest mode so Asad's private memories stay hidden.",
+                    JSONObject().put("enabled", boolProp("True for guest mode, false for owner mode")),
+                    listOf("enabled")
+                )
+            )
+            put(
+                fn(
+                    "create_task_plan",
+                    "Create and persist a short multi-step task plan with optional trade-off choices before consequential decisions.",
+                    JSONObject()
+                        .put("title", strProp("Task title"))
+                        .put("steps_csv", strProp("Semicolon-separated ordered steps"))
+                        .put("permissions_needed", strProp("Optional comma-separated Android permissions"))
+                        .put("options_csv", strProp("Optional semicolon-separated choices for owner"))
+                        .put("recommended_option", strProp("Recommended option with short reason")),
+                    listOf("title", "steps_csv")
+                )
+            )
+            put(
+                fn(
+                    "update_task_step",
+                    "Verify and update a step in a saved task plan. Evidence is required before marking done.",
+                    JSONObject()
+                        .put("task_id", strProp("Task id"))
+                        .put("step_index", intProp("1-based step index"))
+                        .put("done", boolProp("True only when verified complete"))
+                        .put("evidence", strProp("Real outcome/evidence observed"))
+                        .put("state", strProp("Optional task state: running, waiting_for_owner, paused, failed, completed, cancelled")),
+                    listOf("task_id", "step_index", "done", "evidence")
+                )
+            )
+            put(fn("get_task_status", "List active, paused, and recent saved task plans.", JSONObject()))
+            put(fn("get_device_status", "Read real Android clock, battery, charging, temperature, network, media volume, and storage.", JSONObject()))
+            put(fn("analyze_storage", "Report real device storage usage and safe Jarvis cache cleanup candidates without deleting personal files.", JSONObject()))
+            put(
+                fn(
+                    "web_research",
+                    "Search real-time public sources (Wikipedia/DuckDuckGo) with source URLs and uncertainty notice.",
+                    JSONObject().put("query", strProp("Search topic or question")),
+                    listOf("query")
+                )
+            )
+            put(
+                fn(
+                    "compare_products",
+                    "Prepare real Flipkart/Amazon/review comparison links and reference info without fabricating prices or ratings.",
+                    JSONObject()
+                        .put("query", strProp("Exact product/model query"))
+                        .put("need", strProp("Owner's stated need or budget")),
+                    listOf("query")
+                )
+            )
+            put(
+                fn(
+                    "youtube_search",
+                    "Search YouTube ONLY when the user explicitly asked for a video or YouTube search.",
+                    JSONObject().put("query", strProp("Video search query")),
+                    listOf("query")
+                )
+            )
+            put(
+                fn(
+                    "prepare_social_draft",
+                    "Save a YouTube or Instagram draft (title/caption/description/tags). Share only after explicit user_confirmed=true.",
+                    JSONObject()
+                        .put("platform", strProp("youtube or instagram"))
+                        .put("title", strProp("Draft title or hook"))
+                        .put("description", strProp("Caption or video description"))
+                        .put("tags", strProp("Optional hashtags or keywords"))
+                        .put("share_now", boolProp("True to open share sheet after confirmation"))
+                        .put("user_confirmed", boolProp("True only after owner confirmed sharing")),
+                    listOf("platform", "title", "description")
+                )
+            )
         }
     }
 

@@ -139,13 +139,12 @@ class MainActivity : ComponentActivity() {
                         )
                     } else {
                         SettingsScreen(
+                            controller = controller,
                             maskedApiKey = maskedApiKey,
-                            rawApiKeyProvider = { controller.apiKeyStore.get().orEmpty() },
                             selectedVoice = selectedVoice,
                             wakeWordEnabled = wakeWordEnabled,
                             wakeModelBundled = controller.wakeWordEngine.isModelBundled,
                             isDarkTheme = isDark,
-                            previewPlayer = controller.voicePreviewPlayer,
                             onSaveApiKey = { controller.apiKeyStore.save(it) },
                             onClearApiKey = { controller.apiKeyStore.clear() },
                             onSelectVoice = { controller.preferences.setVoice(it) },
